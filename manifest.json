@@ -1,0 +1,9 @@
+{
+	"id": "task-auto-move",
+	"name": "Task Auto Move",
+	"version": "1.1.0",
+	"minAppVersion": "1.0.0",
+	"description": "勾选任务后自动将其移动到「已完成」标题下。",
+	"author": "Task Auto Move contributors",
+	"isDesktopOnly": false
+}
