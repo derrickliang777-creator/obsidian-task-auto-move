@@ -6,12 +6,13 @@ An Obsidian plugin that moves a checked task from above the completion heading t
 
 ## Features
 
-- Watches Markdown editor changes and moves checked tasks after a short debounce.
+- Works in both editing and reading views: editor changes and reading-mode checkbox changes are handled.
 - Moves tasks below a configurable completion heading.
 - Creates the completion heading if it does not exist.
 - Skips YAML frontmatter and fenced code blocks.
 - Works on macOS, Windows, iOS and Android.
 - Includes a manual command: **Move checked tasks below the completion heading**.
+- Includes **Enable auto move for current note** for quick mobile setup.
 
 ## Installation
 
@@ -43,6 +44,7 @@ Restart Obsidian and enable the plugin.
 2. Set **Target file** to the note you want to manage. Leave it empty to apply to all notes.
 3. Set **Completion heading**, default `## ✔️ 已完成`.
 4. Enable the plugin.
+5. On mobile, the fastest setup is the command **Enable auto move for current note**.
 
 > This plugin modifies note contents. It is disabled by default on a fresh installation. Configure the target note before enabling it.
 
@@ -57,7 +59,7 @@ Restart Obsidian and enable the plugin.
 - [x] Completed task
 ```
 
-When a task above the completion heading becomes checked, it is moved below the heading.
+When a task above the completion heading becomes checked, it is moved below the heading. This works in both Live Preview and Reading view.
 
 ## License
 

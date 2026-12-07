@@ -1,4 +1,4 @@
-const { Plugin, MarkdownView, PluginSettingTab, Setting, Notice } = require('obsidian');
+const { Plugin, MarkdownView, PluginSettingTab, Setting, Notice, TFile } = require('obsidian');
 
 const DEFAULT_SETTINGS = {
 	enabled: false,
@@ -147,6 +147,7 @@ class TaskAutoMovePlugin extends Plugin {
 	async onload() {
 		await this.loadSettings();
 		this.debounceTimer = null;
+		this.readingMoveTimers = new Map();
 
 		this.addSettingTab(new TaskAutoMoveSettingTab(this.app, this));
 
@@ -165,17 +166,58 @@ class TaskAutoMovePlugin extends Plugin {
 			})
 		);
 
+		// 阅读模式没有 editor-change 事件：勾选 checkbox 只会修改文件。
+		// 监听文件修改，在阅读模式下补一次自动移动。
+		this.registerEvent(
+			this.app.vault.on('modify', (file) => {
+				if (!(file instanceof TFile)) return;
+				if (!this.settings.enabled) return;
+				if (!this.isTargetPath(file.path)) return;
+
+				const view = this.getActiveMarkdownView();
+				if (!view || !view.file) return;
+				if (cleanPath(view.file.path) !== cleanPath(file.path)) return;
+
+				const mode = typeof view.getMode === 'function' ? view.getMode() : 'source';
+				if (mode !== 'preview') return;
+
+				this.scheduleReadingMove(file);
+			})
+		);
+
+		this.addCommand({
+			id: 'enable-auto-move-for-current-note',
+			name: '为当前笔记启用自动移动',
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				if (!file) return false;
+				if (!checking) {
+					this.settings.targetPath = cleanPath(file.path);
+					this.settings.enabled = true;
+					this.saveSettings().then(() => {
+						new Notice(`已为当前笔记启用 Task Auto Move：${file.path}`);
+					});
+				}
+				return true;
+			},
+		});
+
 		this.addCommand({
 			id: 'move-checked-tasks',
 			name: '把已勾选任务移动到下方折叠标题',
 			checkCallback: (checking) => {
-				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (!view) return false;
+				const view = this.getActiveMarkdownView();
+				if (!view || !view.file) return false;
+				if (!this.isTargetPath(view.file.path)) return false;
 
-				const target = cleanPath(this.settings.targetPath);
-				if (target && view.file && cleanPath(view.file.path) !== target) return false;
-
-				if (!checking) this.moveCheckedTasks(view.editor);
+				if (!checking) {
+					const mode = typeof view.getMode === 'function' ? view.getMode() : 'source';
+					if (mode === 'preview') {
+						this.moveCheckedTasksInFile(view.file);
+					} else {
+						this.moveCheckedTasks(view.editor);
+					}
+				}
 				return true;
 			},
 		});
@@ -186,6 +228,70 @@ class TaskAutoMovePlugin extends Plugin {
 			window.clearTimeout(this.debounceTimer);
 			this.debounceTimer = null;
 		}
+		for (const timer of this.readingMoveTimers.values()) {
+			window.clearTimeout(timer);
+		}
+		this.readingMoveTimers.clear();
+	}
+
+	getActiveMarkdownView() {
+		try {
+			const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+			if (view) return view;
+		} catch (error) {
+			/* fall through */
+		}
+
+		const activeFile = this.app.workspace.getActiveFile();
+		if (!activeFile) return null;
+		const activePath = cleanPath(activeFile.path);
+		const leaf = this.app.workspace
+			.getLeavesOfType('markdown')
+			.find(
+				(candidate) =>
+					candidate.view &&
+					candidate.view.file &&
+					cleanPath(candidate.view.file.path) === activePath
+			);
+		return leaf ? leaf.view : null;
+	}
+
+	isTargetPath(path) {
+		const target = cleanPath(this.settings.targetPath);
+		return !target || cleanPath(path) === target;
+	}
+
+	scheduleReadingMove(file) {
+		const key = cleanPath(file.path);
+		const existing = this.readingMoveTimers.get(key);
+		if (existing) window.clearTimeout(existing);
+
+		const timer = window.setTimeout(() => {
+			this.readingMoveTimers.delete(key);
+			this.moveCheckedTasksInFile(file);
+		}, 220);
+		this.readingMoveTimers.set(key, timer);
+	}
+
+	async moveCheckedTasksInFile(file) {
+		if (!this.settings.enabled) return;
+		if (!(file instanceof TFile)) return;
+		if (!this.isTargetPath(file.path)) return;
+
+		let data;
+		try {
+			data = await this.app.vault.read(file);
+		} catch (error) {
+			return;
+		}
+
+		const result = buildMovedDoc(data, this.settings.heading);
+		if (!result || result.newDoc === data) return;
+
+		await this.app.vault.process(file, (content) => {
+			const current = buildMovedDoc(content, this.settings.heading);
+			return current ? current.newDoc : content;
+		});
 	}
 
 	moveCheckedTasks(editor) {
@@ -223,12 +329,12 @@ class TaskAutoMoveSettingTab extends PluginSettingTab {
 		containerEl.createEl('h2', { text: 'Task Auto Move 设置' });
 		containerEl.createEl('p', {
 			cls: 'setting-item-description',
-			text: '勾选任务后，插件会把该任务移动到“已完成”标题下方。此插件会修改笔记内容，建议先设置目标文件，再启用。',
+			text: '勾选任务后，插件会把该任务移动到“已完成”标题下方。编辑模式和阅读模式都支持。此插件会修改笔记内容，建议先设置目标文件，再启用。',
 		});
 
 		new Setting(containerEl)
 			.setName('启用')
-			.setDesc('开启后，勾选任务会被自动移动到下方“已完成”标题下。')
+			.setDesc('开启后，编辑模式或阅读模式中勾选的任务都会被移动到下方“已完成”标题下。')
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.enabled).onChange(async (value) => {
 					this.plugin.settings.enabled = value;
